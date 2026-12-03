@@ -36,6 +36,7 @@ button:disabled{opacity:.35;cursor:default}
 .face .big.long{font-size:clamp(44px,16vw,112px)}
 .face .msg{font-size:18px;font-weight:700;min-height:1.5em}
 .face.warn{background:var(--warn);border-color:var(--warn)}
+.face.change{background:var(--navy);border-color:var(--navy);color:#fff}
 .face.over{background:var(--over);border-color:var(--over);color:#fff}
 .row{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px}
 .row3{grid-template-columns:1fr 1fr 1fr}
@@ -165,21 +166,37 @@ function start() {
   const p = plan();
   if (p.error) return preview();
   S = { end: p.end, n: p.n, total: p.total, per: p.per, idx: 0, alloc: p.per,
-        used: 0, since: Date.now(), summary: false, history: [], alerted: 0 };
+        used: 0, since: Date.now(), summary: false, history: [], alerted: 0,
+        hold: false, switched: 0 };
   unlockAudio(); keepAwake(); save(); show(); window.scrollTo(0, 0);
 }
-function next() {
-  if (!S || S.summary || S.since === null) return;
-  const now = Date.now();
-  S.history.push({ idx: S.idx, alloc: S.alloc, used: used(now), at: now, alerted: S.alerted });
+// at の時刻で次の人（最後ならまとめ）へ移る
+function advance(at) {
+  S.history.push({ idx: S.idx, alloc: S.alloc, used: used(at), at, alerted: S.alerted });
+  S.hold = false; S.switched = 0;
   if (S.idx + 1 >= S.n) {
     S.summary = true; S.alerted = 0;
   } else {
     S.idx++;
-    S.alloc = share(deadline() - now, S.n - S.idx);   // 残り時間を残り人数で割り直す
-    S.used = 0; S.since = now; S.alerted = 0;
+    S.alloc = share(deadline() - at, S.n - S.idx);   // 残り時間を残り人数で割り直す
+    S.used = 0; S.since = at; S.alerted = 0;
   }
+}
+function next() {
+  if (!S || S.summary || S.since === null) return;
+  advance(Date.now());
   save(); render();
+}
+// 持ち時間が終わっていたら自動で進める。画面が止まっていた分もまとめて追いつく
+function autoAdvance(now) {
+  let moved = false;
+  while (!S.summary && S.since !== null && !S.hold && S.alloc > 0) {
+    const at = S.since + Math.max(0, S.alloc * 1000 - S.used);   // 時間が切れた瞬間
+    if (at > now) break;
+    advance(at);
+    S.switched = at; moved = true;
+  }
+  if (moved) { save(); beep(3); }
 }
 function back() {
   if (!S || !S.history.length) return;
@@ -187,6 +204,7 @@ function back() {
   S.summary = false; S.idx = h.idx; S.alloc = h.alloc; S.alerted = h.alerted;
   S.used = h.used + (now - h.at);   // 押し間違いの間の時間もその人の分に数える
   S.since = now;
+  S.hold = true; S.switched = 0;   // 戻した人は自動で進めない
   save(); render();
 }
 function togglePause() {
@@ -199,7 +217,8 @@ function togglePause() {
     const people = S.n - S.idx;
     S.alloc = share(deadline() - now + S.used, people);
     S.since = now;
-    if (S.alloc * 1000 - S.used > 0) S.alerted = 0;
+    // 割り直しで持ち時間がなくなった場合は、番が突然飛ばないように自動では進めない
+    if (S.alloc * 1000 - S.used > 0) S.alerted = 0; else S.hold = true;
   }
   save(); render();
 }
@@ -225,6 +244,8 @@ function alertOnce(level, times) {
 function render() {
   if (!S) return;
   const now = Date.now();
+  autoAdvance(now);
+  const changed = S.switched && now - S.switched < 5000;   // 交代の知らせは5秒
   const paused = !S.summary && S.since === null;
   let face = "card face", who, big, msg = "";
 
@@ -234,6 +255,7 @@ function render() {
     if (left > 0) {
       big = mmss(left); msg = "終了時刻まで";
       if (left <= 10) face += " warn";
+      else if (changed) { face += " change"; msg = "交代です（終了時刻まで）"; }
     } else {
       big = "終了"; msg = "お疲れさまでした"; face += " over";
       alertOnce(1, 3);
@@ -249,6 +271,8 @@ function render() {
       big = "+" + mmss(Math.floor(-ms / 1000)); msg = "時間です"; face += " over";
       if (!paused) alertOnce(2, 3);
     }
+    if (changed && ms > 0) { face = "card face change"; msg = "交代です"; }
+    if (S.hold) msg = "自動で進みません。「次の人へ」を押してください";
     if (now >= deadline()) msg = "終了1分前を過ぎています";
     if (paused) msg = "一時停止中";
   }
@@ -321,7 +345,7 @@ show();
 if (S) keepAwake();
 setInterval(() => { showNow(); S ? render() : preview(); }, 200);
 
-if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js");
+if ("serviceWorker" in navigator && window.isSecureContext) navigator.serviceWorker.register("sw.js");
 </script>
 </body>
 </html>
