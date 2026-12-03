@@ -1,0 +1,318 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#14213d">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="受講者タイマー">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-180.png">
+<title>受講者タイマー</title>
+<style>
+:root{--navy:#14213d;--bg:#f4f5f7;--card:#fff;--text:#16181d;--sub:#5a616d;--line:#d5d9e0;--warn:#ffd23f;--over:#c62828}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:-apple-system,"Hiragino Sans","Yu Gothic UI",Meiryo,sans-serif;background:var(--bg);color:var(--text);-webkit-text-size-adjust:100%}
+main{max-width:640px;margin:0 auto;padding:16px 16px calc(24px + env(safe-area-inset-bottom))}
+h1{font-size:22px;color:var(--navy);text-align:center;padding:4px 0 14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px;margin-bottom:12px}
+label{display:block;font-size:18px;font-weight:700;margin-bottom:8px}
+input{font:inherit;font-size:34px;font-weight:700;text-align:center;width:100%;min-width:0;height:64px;border:2px solid var(--line);border-radius:12px;background:#fff;color:var(--text);-webkit-appearance:none;appearance:none}
+.stepper{display:grid;grid-template-columns:72px 1fr 72px;gap:8px}
+button{font:inherit;font-weight:700;border:2px solid var(--navy);border-radius:14px;background:#fff;color:var(--navy);min-height:56px;font-size:18px;cursor:pointer;touch-action:manipulation}
+button.main{background:var(--navy);color:#fff;width:100%;min-height:76px;font-size:26px}
+button:disabled{opacity:.35;cursor:default}
+.stepper button{font-size:32px}
+.stats{display:grid;grid-template-columns:1fr 1fr;gap:8px;text-align:center}
+.stats span{display:block;font-size:15px;color:var(--sub)}
+.stats b{display:block;font-size:clamp(18px,5.6vw,28px);white-space:nowrap;font-variant-numeric:tabular-nums}
+.note{font-size:15px;color:var(--sub);text-align:center;line-height:1.6;margin:8px 0}
+.error{color:var(--over);font-weight:700}
+.face{text-align:center;transition:background .2s,color .2s}
+.face .who{font-size:28px;font-weight:700}
+.face .big{font-size:clamp(72px,27vw,168px);font-weight:800;line-height:1.15;font-variant-numeric:tabular-nums;white-space:nowrap}
+.face .big.long{font-size:clamp(44px,16vw,112px)}
+.face .msg{font-size:18px;font-weight:700;min-height:1.5em}
+.face.warn{background:var(--warn);border-color:var(--warn)}
+.face.over{background:var(--over);border-color:var(--over);color:#fff}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px}
+.row3{grid-template-columns:1fr 1fr 1fr}
+.row button{font-size:16px}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+<h1>受講者タイマー</h1>
+
+<section id="setup">
+  <div class="card">
+    <label for="end">終了時刻</label>
+    <input id="end" type="time">
+  </div>
+  <div class="card">
+    <label for="count">受講者数</label>
+    <div class="stepper">
+      <button type="button" id="minus" aria-label="1人減らす">−</button>
+      <input id="count" type="number" inputmode="numeric" min="1" max="200" value="8">
+      <button type="button" id="plus" aria-label="1人増やす">＋</button>
+    </div>
+  </div>
+  <div class="card">
+    <div class="stats">
+      <div><span>トータル<br>（終了1分前まで）</span><b id="preTotal">−</b></div>
+      <div><span>一人<br>あたり</span><b id="prePer">−</b></div>
+    </div>
+    <p class="note error" id="error" hidden></p>
+  </div>
+  <button type="button" class="main" id="start">開始</button>
+  <p class="note">音が出ないときは、消音（マナー）モードと音量を確認してください。</p>
+</section>
+
+<section id="run" hidden>
+  <div class="card face" id="face">
+    <div class="who" id="who"></div>
+    <div class="big" id="big"></div>
+    <div class="msg" id="msg"></div>
+  </div>
+  <button type="button" class="main" id="next">次の人へ</button>
+  <div class="row row3" id="controls">
+    <button type="button" id="back">前に戻す</button>
+    <button type="button" id="pause">一時停止</button>
+    <button type="button" id="reset">やり直し</button>
+  </div>
+  <div class="card" style="margin-top:12px">
+    <div class="stats">
+      <div><span>全体の残り<br>（1分前まで）</span><b id="rest"></b></div>
+      <div><span><br>終了時刻</span><b id="endAt"></b></div>
+      <div><span>開始時のトータル</span><b id="total"></b></div>
+      <div><span>開始時の一人あたり</span><b id="per"></b></div>
+    </div>
+  </div>
+</section>
+</main>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const KEY = "jukou-timer";
+const MARGIN = 60000;          // まとめ用に残す1分
+let S = null;                  // 実行中の状態
+let audio = null, wake = null, armed = false;
+
+/* ---------- 表示用 ---------- */
+const mmss = sec => {
+  const h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60), s = sec % 60;
+  const p = n => String(n).padStart(2, "0");
+  return h ? `${h}:${p(m)}:${p(s)}` : `${m}:${p(s)}`;
+};
+const jp = sec => {
+  const h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60), s = sec % 60;
+  return (h ? `${h}時間` : "") + (m ? `${m}分` : "") + (s || (!h && !m) ? `${s}秒` : "");
+};
+const clock = t => { const d = new Date(t); return `${d.getHours()}:${String(d.getMinutes()).padStart(2, "0")}`; };
+
+/* ---------- 準備画面 ---------- */
+function endTime(now) {
+  const v = $("end").value;
+  if (!v) return null;
+  const [h, m] = v.split(":").map(Number);
+  const d = new Date(now);
+  d.setHours(h, m, 0, 0);
+  // 日付をまたぐ場合（例：23時台に 0:30 を指定）
+  if (now - d.getTime() > 12 * 3600000) d.setDate(d.getDate() + 1);
+  return d.getTime();
+}
+function plan() {
+  const now = Date.now(), end = endTime(now), n = Number($("count").value);
+  if (end === null) return { error: "終了時刻を入れてください。" };
+  if (!Number.isInteger(n) || n < 1 || n > 200) return { error: "受講者数は1〜200人で入れてください。" };
+  const total = Math.floor((end - MARGIN - now) / 1000);
+  if (total < n) return { error: "終了時刻まで時間が足りません。" };
+  return { end, n, total, per: Math.floor(total / n) };
+}
+function preview() {
+  const p = plan();
+  $("preTotal").textContent = p.error ? "−" : jp(p.total);
+  $("prePer").textContent = p.error ? "−" : jp(p.per);
+  $("error").textContent = p.error || "";
+  $("error").hidden = !p.error;
+  $("start").disabled = !!p.error;
+}
+function step(d) {
+  const n = Math.round(Number($("count").value) || 0) + d;
+  $("count").value = Math.min(200, Math.max(1, n));
+  preview();
+}
+
+/* ---------- 実行中 ---------- */
+const deadline = () => S.end - MARGIN;
+const used = now => S.used + (S.since === null ? 0 : now - S.since);
+const share = (ms, people) => Math.floor(Math.max(0, ms) / 1000 / people);
+
+function save() {
+  try { S ? sessionStorage.setItem(KEY, JSON.stringify(S)) : sessionStorage.removeItem(KEY); } catch (e) {}
+}
+function start() {
+  const p = plan();
+  if (p.error) return preview();
+  S = { end: p.end, n: p.n, total: p.total, per: p.per, idx: 0, alloc: p.per,
+        used: 0, since: Date.now(), summary: false, history: [], alerted: 0 };
+  unlockAudio(); keepAwake(); save(); show(); window.scrollTo(0, 0);
+}
+function next() {
+  if (!S || S.summary || S.since === null) return;
+  const now = Date.now();
+  S.history.push({ idx: S.idx, alloc: S.alloc, used: used(now), at: now, alerted: S.alerted });
+  if (S.idx + 1 >= S.n) {
+    S.summary = true; S.alerted = 0;
+  } else {
+    S.idx++;
+    S.alloc = share(deadline() - now, S.n - S.idx);   // 残り時間を残り人数で割り直す
+    S.used = 0; S.since = now; S.alerted = 0;
+  }
+  save(); render();
+}
+function back() {
+  if (!S || !S.history.length) return;
+  const now = Date.now(), h = S.history.pop();
+  S.summary = false; S.idx = h.idx; S.alloc = h.alloc; S.alerted = h.alerted;
+  S.used = h.used + (now - h.at);   // 押し間違いの間の時間もその人の分に数える
+  S.since = now;
+  save(); render();
+}
+function togglePause() {
+  if (!S || S.summary) return;
+  const now = Date.now();
+  if (S.since !== null) {
+    S.used = used(now); S.since = null;
+  } else {
+    // 終了時刻は変えないので、再開時に割り直す
+    const people = S.n - S.idx;
+    S.alloc = share(deadline() - now + S.used, people);
+    S.since = now;
+    if (S.alloc * 1000 - S.used > 0) S.alerted = 0;
+  }
+  save(); render();
+}
+function reset() {
+  if (!armed) {   // 押し間違い防止：2回押し
+    armed = true; $("reset").textContent = "もう一度押す";
+    setTimeout(() => { armed = false; $("reset").textContent = "やり直し"; }, 3000);
+    return;
+  }
+  armed = false; $("reset").textContent = "やり直し";
+  S = null; save(); releaseAwake(); show();
+}
+
+function show() {
+  $("setup").hidden = !!S;
+  $("run").hidden = !S;
+  if (S) render(); else preview();
+}
+function alertOnce(level, times) {
+  if (S.alerted >= level) return;
+  S.alerted = level; save(); beep(times);
+}
+function render() {
+  if (!S) return;
+  const now = Date.now();
+  const paused = !S.summary && S.since === null;
+  let face = "card face", who, big, msg = "";
+
+  if (S.summary) {
+    const left = Math.ceil((S.end - now) / 1000);
+    who = "まとめ";
+    if (left > 0) {
+      big = mmss(left); msg = "終了時刻まで";
+      if (left <= 10) face += " warn";
+    } else {
+      big = "終了"; msg = "お疲れさまでした"; face += " over";
+      alertOnce(1, 3);
+    }
+  } else {
+    const ms = S.alloc * 1000 - used(now);
+    who = `${S.idx + 1}人目 ／ ${S.n}人`;
+    if (ms > 0) {
+      big = mmss(Math.ceil(ms / 1000));
+      // 持ち時間が30秒以下の人は最初から黄色にしない
+      if (ms <= 30000 && S.alloc > 30) { face += " warn"; msg = "残り30秒"; }
+    } else {
+      big = "+" + mmss(Math.floor(-ms / 1000)); msg = "時間です"; face += " over";
+      if (!paused) alertOnce(2, 3);
+    }
+    if (now >= deadline()) msg = "終了1分前を過ぎています";
+    if (paused) msg = "一時停止中";
+  }
+
+  $("face").className = face;
+  $("who").textContent = who;
+  $("big").textContent = big;
+  $("big").classList.toggle("long", big.length > 5);
+  $("msg").textContent = msg;
+  $("rest").textContent = mmss(Math.max(0, Math.ceil((deadline() - now) / 1000)));
+  $("endAt").textContent = clock(S.end);
+  $("total").textContent = jp(S.total);
+  $("per").textContent = jp(S.per);
+  $("next").hidden = S.summary;
+  $("next").disabled = paused;
+  $("next").textContent = S.idx + 1 >= S.n ? "まとめへ" : "次の人へ";
+  $("pause").disabled = S.summary;
+  $("pause").textContent = paused ? "再開" : "一時停止";
+  $("back").disabled = !S.history.length || paused;
+}
+
+/* ---------- 音・画面 ---------- */
+function unlockAudio() {
+  try {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!audio) audio = new AC();
+    if (audio.state !== "running") audio.resume();
+  } catch (e) {}
+}
+function beep(times) {
+  if (navigator.vibrate) navigator.vibrate(Array(times).fill([250, 150]).flat());
+  if (!audio) return;
+  for (let i = 0; i < times; i++) {
+    const t = audio.currentTime + i * 0.4, o = audio.createOscillator(), g = audio.createGain();
+    o.frequency.value = 880;
+    g.gain.setValueAtTime(0.5, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.3);
+    o.connect(g); g.connect(audio.destination);
+    o.start(t); o.stop(t + 0.32);
+  }
+}
+async function keepAwake() {
+  try { if (navigator.wakeLock) wake = await navigator.wakeLock.request("screen"); } catch (e) {}
+}
+function releaseAwake() { if (wake) wake.release().catch(() => {}); wake = null; }
+
+/* ---------- 起動 ---------- */
+$("minus").onclick = () => step(-1);
+$("plus").onclick = () => step(1);
+$("count").oninput = preview;
+$("end").oninput = preview;
+$("start").onclick = start;
+$("next").onclick = next;
+$("back").onclick = back;
+$("pause").onclick = togglePause;
+$("reset").onclick = reset;
+document.addEventListener("pointerdown", () => { if (S) unlockAudio(); });
+document.addEventListener("visibilitychange", () => { if (!document.hidden && S) keepAwake(); });
+
+// 初期値：今から30分後（5分きざみ）
+(() => {
+  const d = new Date(Date.now() + 30 * 60000);
+  d.setMinutes(Math.ceil(d.getMinutes() / 5) * 5, 0, 0);
+  $("end").value = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+})();
+// 再読み込みしても続きから
+try { S = JSON.parse(sessionStorage.getItem(KEY)); } catch (e) { S = null; }
+show();
+if (S) keepAwake();
+setInterval(() => S ? render() : preview(), 200);
+
+if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js");
+</script>
+</body>
+</html>
