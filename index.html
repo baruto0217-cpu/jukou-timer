@@ -14,7 +14,9 @@
 *{box-sizing:border-box;margin:0;padding:0}
 body{font-family:-apple-system,"Hiragino Sans","Yu Gothic UI",Meiryo,sans-serif;background:var(--bg);color:var(--text);-webkit-text-size-adjust:100%}
 main{max-width:640px;margin:0 auto;padding:16px 16px calc(24px + env(safe-area-inset-bottom))}
-h1{font-size:22px;color:var(--navy);text-align:center;padding:4px 0 14px}
+h1{font-size:22px;color:var(--navy);text-align:center;padding:4px 0}
+.now{display:flex;justify-content:center;align-items:baseline;gap:12px;font-size:18px;color:var(--sub);margin-bottom:10px}
+.now b{font-size:34px;color:var(--text);font-variant-numeric:tabular-nums}
 .card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px;margin-bottom:12px}
 label{display:block;font-size:18px;font-weight:700;margin-bottom:8px}
 input{font:inherit;font-size:34px;font-weight:700;text-align:center;width:100%;min-width:0;height:64px;border:2px solid var(--line);border-radius:12px;background:#fff;color:var(--text);-webkit-appearance:none;appearance:none}
@@ -44,6 +46,7 @@ button:disabled{opacity:.35;cursor:default}
 <body>
 <main>
 <h1>受講者タイマー</h1>
+<p class="now">現在時刻<b id="now"></b></p>
 
 <section id="setup">
   <div class="card">
@@ -111,6 +114,11 @@ const jp = sec => {
   return (h ? `${h}時間` : "") + (m ? `${m}分` : "") + (s || (!h && !m) ? `${s}秒` : "");
 };
 const clock = t => { const d = new Date(t); return `${d.getHours()}:${String(d.getMinutes()).padStart(2, "0")}`; };
+
+function showNow() {
+  const d = new Date(Date.now()), p = n => String(n).padStart(2, "0");
+  $("now").textContent = `${d.getHours()}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+}
 
 /* ---------- 準備画面 ---------- */
 function endTime(now) {
@@ -308,9 +316,10 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden && S)
 })();
 // 再読み込みしても続きから
 try { S = JSON.parse(sessionStorage.getItem(KEY)); } catch (e) { S = null; }
+showNow();
 show();
 if (S) keepAwake();
-setInterval(() => S ? render() : preview(), 200);
+setInterval(() => { showNow(); S ? render() : preview(); }, 200);
 
 if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js");
 </script>
